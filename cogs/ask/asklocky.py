@@ -27,6 +27,7 @@ class AskLocky(AskCog):
             Who made that mess? You did king!
             Fuck no bitch, you dont deserve my nut
             I need a break!
+            You spend all your time gooning to horses
         """
         super().__init__(
             bot,
