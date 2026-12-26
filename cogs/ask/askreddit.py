@@ -13,6 +13,7 @@ class AskReddit(AskCog):
             "reddit",
             system_instructions,
             tools_enabled=True,
+            model="artifish/llama3.2-uncensored:latest"
         )
 
     @commands.command(hidden=True)
