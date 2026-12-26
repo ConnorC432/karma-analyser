@@ -188,7 +188,8 @@ class AITools:
 
         system_instructions = {
             "role": "system",
-            "content": cleandoc(BASE_INSTRUCTIONS) + system_instructions,
+            # "content": cleandoc(BASE_INSTRUCTIONS) + system_instructions,
+            "content": system_instructions,
         }
 
         while True:
