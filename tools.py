@@ -103,7 +103,7 @@ class AITools:
         self.bot = bot
         self.logger = logging.getLogger(self.__class__.__name__)
 
-        self.model = "gpt-oss:latest"
+        self.model = "gpt-oss:120b-cloud"
         self.vision_model = "llava"
 
         self.ollama_endpoint = os.getenv("OLLAMA_ENDPOINT")
@@ -188,7 +188,8 @@ class AITools:
 
         system_instructions = {
             "role": "system",
-            "content": cleandoc(BASE_INSTRUCTIONS) + system_instructions,
+            # "content": cleandoc(BASE_INSTRUCTIONS) + system_instructions,
+            "content": system_instructions,
         }
 
         while True:
