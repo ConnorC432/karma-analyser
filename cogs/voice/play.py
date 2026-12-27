@@ -297,6 +297,8 @@ class Play(commands.Cog):
         return self.players[guild.id]
 
     async def _search_youtube(self, query: str) -> SongInfo | None:
+        self.logger.debug("Searching youtube for %s", query)
+
         def _is_url(query: str) -> bool:
             return query.startswith("http://") or query.startswith("https://")
 
