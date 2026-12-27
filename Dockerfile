@@ -22,7 +22,7 @@ RUN apt update && \
     apt install -y \
     	unzip \
     	curl && \
-    curl -L -o deno.zip https://github.com/denoland/deno/releases/download/v2.7.1/deno-x86_64-unknown-linux-gnu.zip && \
+    curl -L -o deno.zip https://github.com/denoland/deno/releases/download/v2.9.10/deno-x86_64-unknown-linux-gnu.zip && \
 	unzip deno.zip -d /usr/bin && \
     rm deno.zip && \
     rm -rf /var/lib/apt/lists/*
