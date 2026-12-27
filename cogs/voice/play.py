@@ -315,19 +315,72 @@ class Play(commands.Cog):
 
         loop = asyncio.get_running_loop()
 
-        def extract_info() -> SongInfo | None:
-            with yt_dlp.YoutubeDL(ytdl_options) as ytdl:
-                if _is_url(query):
-                    return ytdl.extract_info(query, download=False)
-                else:
-                    return ytdl.extract_info(f"ytsearch5:{query}", download=False)
+        def _extract(target: str, extra_opts: dict | None = None) -> SongInfo | None:
+            opts = {**ytdl_options, **(extra_opts or {})}
+            with yt_dlp.YoutubeDL(opts) as ytdl:
+                return ytdl.extract_info(target, download=False)
 
         try:
-            search_result = await loop.run_in_executor(None, extract_info)
-            return self._select_playable_entry(search_result, query)
+            if _is_url(query):
+                search_result = await loop.run_in_executor(None, _extract, query)
+                return self._select_playable_entry(search_result, query)
+
+            flat_result = await loop.run_in_executor(
+                None, _extract, f"ytsearch5:{query}", {"extract_flat": "in_playlist"}
+            )
+            if not flat_result:
+                self.logger.warning("YT search returned no results for query: %s", query)
+                return None
+
+            candidate_urls = self._extract_candidate_urls(flat_result)
+            if not candidate_urls:
+                self.logger.warning("No candidate video URLs found for query: %s", query)
+                return None
+
+            for url in candidate_urls:
+                try:
+                    song_info = await loop.run_in_executor(None, _extract, url)
+                    if self._is_playable_entry(song_info):
+                        self.logger.info(
+                            "YT video found: title=%s url=%s",
+                            song_info.get("title"),
+                            song_info.get("webpage_url"),
+                        )
+                        return song_info
+                except Exception:
+                    self.logger.warning("Failed to extract video info for %s", url)
+                    continue
+
+            self.logger.warning("No valid playable videos found for query: %s", query)
+            return None
         except Exception:
             self.logger.exception("YouTube search failed for query %s", query)
             return None
+
+    @staticmethod
+    def _extract_candidate_urls(search_result: SongInfo) -> list[str]:
+        candidate_urls: list[str] = []
+        entries = search_result.get("entries")
+        if not entries:
+            if search_result.get("id"):
+                return [f"https://www.youtube.com/watch?v={search_result['id']}"]
+            url = search_result.get("url") or search_result.get("webpage_url")
+            return [url] if url else []
+
+        for entry in entries:
+            if not entry:
+                continue
+            if entry.get("ie_key") in ("YoutubeTab", "YoutubeChannel", "YoutubePlaylist"):
+                continue
+            entry_url = entry.get("url") or entry.get("webpage_url") or ""
+            if any(p in entry_url for p in ("/channel/", "/c/", "/@", "/playlist")):
+                continue
+            if entry.get("id"):
+                candidate_urls.append(f"https://www.youtube.com/watch?v={entry['id']}")
+            elif entry_url and (entry_url.startswith("http://") or entry_url.startswith("https://")):
+                candidate_urls.append(entry_url)
+
+        return candidate_urls
 
     def _select_playable_entry(
         self,
