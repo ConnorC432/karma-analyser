@@ -35,6 +35,14 @@ QUESTIONS_1 = [
     "play fortnite",
     "eat a carrot",
     "eat a parsnip",
+    "not know the alphabet",
+    "not know their two times tables",
+    "give a scammer their savings",
+    "not know their own postcode",
+    "not know their own phone number",
+    "not know their own name",
+    "not know their own address",
+    "not know their own age",
 ]
 
 QUESTIONS_2 = [
@@ -94,6 +102,24 @@ QUESTIONS_2 = [
     "live in Mongolia",
     "lick a dirty trogg cloth",
     "fill a gash on their map",
+    "die alone",
+    "roll the worst cig",
+    "clog a toilet",
+    "get spiked in spiders",
+    "have their leccy stolen",
+    "be bum rushed by a herd of pakis",
+    "sit in vc alone",
+    "snore in vc",
+    "vote for themselves",
+    "clap ben's cheeks",
+    "join ukip",
+    "immigrate to another country",
+    "buy mrbeast's shitcoin",
+    "shit themselves in the next sixty seconds",
+    "moisturise their full body twice hourly",
+    "get a phone call from their mum",
+    "pay guild tax",
+    "not pay guild tax",
 ]
 
 
