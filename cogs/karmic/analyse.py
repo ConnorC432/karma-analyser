@@ -1,11 +1,13 @@
 import asyncio
 import datetime
+import io
 import json
 import logging
 import random
 
 import discord
 from discord.ext import commands
+from matplotlib.figure import Figure
 
 from utils import REDDIT_RED, karma_lock, karmic_dict
 
@@ -33,6 +35,8 @@ reaction_dict = {
     "arrow_down": -0.5,
 }
 
+LEADERBOARD_SIZE = 10
+
 KARMIC_MILESTONE = {
     50,
     100,
@@ -59,6 +63,71 @@ HELPFUL_STR = "<:helpful:1412197811008704694>"
 TRUKE_STR = "<:truke:1359507023951298700>"
 TRUE_STR = "<:true:1389941856963526757>"
 FALSE_STR = "<:false:1389942082059243550>"
+
+CHART_BACKGROUND = "#242429"
+CHART_TEXT = "#efefef"
+
+# Reddit themed colours, ordered so that neighbouring slices stay distinguishable to
+# colourblind users, so keep the order when changing these.
+KARMA_CHART_COLOURS = {
+    "Upvotes": "#e76624",
+    "Platinum": "#00ccc0",
+    "Gold": "#ffd635",
+    "Wholesome": "#ff99aa",
+    "Helpful": "#3bcb56",
+    "Trukes": "#b44ac0",
+    "Silver": "#a5a4a4",
+    "Downvotes": "#338ced",
+}
+TRUTH_CHART_COLOURS = {
+    "Truths": "#00ccc0",
+    "Truth Nukes": "#b44ac0",
+    "Falses": "#e76624",
+}
+
+
+def render_pie_chart(counts, colours):
+    """Render the positive counts as a PNG pie chart, or None if there are none."""
+    names = [name for name in colours if counts.get(name, 0) > 0]
+    if not names:
+        return None
+
+    values = [counts[name] for name in names]
+    total = sum(values)
+
+    # Use Figure directly as pyplot isn't thread safe
+    figure = Figure(figsize=(7, 3.8), dpi=150, facecolor=CHART_BACKGROUND)
+    axes = figure.add_axes((0.02, 0.06, 0.5, 0.88))
+    wedges, _ = axes.pie(
+        values,
+        colors=[colours[name] for name in names],
+        startangle=90,
+        counterclock=False,
+        wedgeprops={
+            "edgecolor": CHART_BACKGROUND,
+            "linewidth": 2 if len(names) > 1 else 0,
+        },
+    )
+    figure.legend(
+        wedges,
+        [
+            f"{name}: {value} ({value / total:.1%})"
+            for name, value in zip(names, values)
+        ],
+        loc="center left",
+        bbox_to_anchor=(0.54, 0.5),
+        frameon=False,
+        labelcolor=CHART_TEXT,
+        fontsize=12,
+        labelspacing=0.8,
+        handlelength=1,
+        handleheight=1,
+    )
+
+    buffer = io.BytesIO()
+    figure.savefig(buffer, format="png", facecolor=CHART_BACKGROUND)
+    buffer.seek(0)
+    return buffer
 
 
 class Analyse(commands.Cog):
@@ -317,15 +386,88 @@ class Analyse(commands.Cog):
                 "THIS MAY TAKE LONGER THAN USUAL"
             )
 
+    async def _send_with_chart(self, channel, embed, counts, colours):
+        """Send the embed with a pie chart of counts attached, if there is one."""
+        try:
+            chart = await asyncio.to_thread(render_pie_chart, counts, colours)
+        except Exception:
+            self.logger.exception("FAILED TO RENDER PIE CHART")
+            chart = None
+
+        try:
+            if chart is None:
+                await channel.send(embed=embed)
+            else:
+                embed.set_image(url="attachment://chart.png")
+                await channel.send(
+                    embed=embed, file=discord.File(chart, filename="chart.png")
+                )
+        except discord.HTTPException as e:
+            self.logger.error(f"FAILED TO SEND EMBED: {e}")
+
+    def _leaderboard_embed(self, title, scores, emoji, negative_emoji):
+        lines = [
+            f"{rank}. {discord.utils.escape_markdown(name)}: {score} "
+            f"{emoji if score >= 0 else negative_emoji}"
+            for rank, (name, score) in enumerate(scores[:LEADERBOARD_SIZE], start=1)
+        ]
+        return discord.Embed(
+            title=title,
+            description="\n".join(lines) or "NO REDDITORS TO RANK",
+            color=REDDIT_RED,
+        )
+
+    async def _send_leaderboard(
+        self, ctx, reply, key, title, emoji, worst_title=None, negative_emoji=""
+    ):
+        """
+        Show the server members with the highest `key` count, followed by those
+        with the lowest if `worst_title` is given.
+        """
+        async with karma_lock:
+            scores = []
+            for user_id, user_data in karmic_dict[ctx.guild.id].items():
+                member = ctx.guild.get_member(user_id)
+                score = user_data.get(key, 0)
+                # Skip users who have left and users with nothing to rank
+                if member is not None and score != 0:
+                    scores.append((member.display_name, score))
+
+        scores.sort(key=lambda entry: entry[1], reverse=True)
+        embeds = [self._leaderboard_embed(title, scores, emoji, negative_emoji)]
+
+        if worst_title:
+            embeds.append(
+                self._leaderboard_embed(
+                    worst_title, scores[::-1], emoji, negative_emoji
+                )
+            )
+
+        await asyncio.sleep(random.uniform(2.5, 5))
+        await reply.edit(content="LEADERBOARD ANALYSED", embeds=embeds)
+
     @commands.command(aliases=["analysis"])
-    async def analyse(self, ctx):
+    async def analyse(self, ctx, *, option: str = ""):
         """
         Analyse a user's karma
         - `user` (optional): Mention the user(s) to analyse.
+        - `leaderboard` (optional): Show the top 10 best and worst users by karma instead.
         """
         reply = await ctx.reply("KARMA SUBROUTINE INITIALISED")
 
         await self._handle_karma_lock(reply)
+
+        if option.strip().lower() == "leaderboard":
+            await self._send_leaderboard(
+                ctx,
+                reply,
+                "Karma",
+                "BEST KARMA",
+                UPVOTE_STR,
+                worst_title="WORST KARMA",
+                negative_emoji=DOWNVOTE_STR,
+            )
+            return
 
         async with karma_lock:
             users_to_iterate = await self._get_users_to_iterate(ctx)
@@ -400,10 +542,28 @@ class Analyse(commands.Cog):
                 for name, value, inline in fields:
                     embed.add_field(name=name, value=value, inline=inline)
 
-                try:
-                    await ctx.channel.send(embed=embed)
-                except discord.HTTPException as e:
-                    self.logger.error(f"FAILED TO SEND EMBED: {e}")
+                # Only chart reactions received, not reactions given
+                counts = {
+                    "Upvotes": sum(
+                        user_data[name]
+                        for name, weight in reaction_dict.items()
+                        if weight > 0
+                    ),
+                    "Downvotes": sum(
+                        user_data[name]
+                        for name, weight in reaction_dict.items()
+                        if weight < 0
+                    ),
+                    "Silver": user_data["reddit_silver"],
+                    "Gold": user_data["reddit_gold"],
+                    "Platinum": user_data["reddit_platinum"],
+                    "Wholesome": user_data["reddit_wholesome"],
+                    "Helpful": user_data["helpful"],
+                    "Trukes": user_data["truke"],
+                }
+                await self._send_with_chart(
+                    ctx.channel, embed, counts, KARMA_CHART_COLOURS
+                )
 
     @commands.command(
         aliases=[
@@ -416,14 +576,21 @@ class Analyse(commands.Cog):
             "falses",
         ]
     )
-    async def truke(self, ctx):
+    async def truke(self, ctx, *, option: str = ""):
         """
         Analyse a user's truthfulness
         - `user` (optional): Mention the user(s) to analyse.
+        - `leaderboard` (optional): Show the top 10 users by truths instead.
         """
         reply = await ctx.reply("TRUTHFULNESS SUBROUTINE INITIALISED")
 
         await self._handle_karma_lock(reply)
+
+        if option.strip().lower() == "leaderboard":
+            await self._send_leaderboard(
+                ctx, reply, "true", "TRUTH LEADERBOARD", TRUE_STR
+            )
+            return
 
         async with karma_lock:
             users_to_iterate = await self._get_users_to_iterate(ctx)
@@ -458,10 +625,14 @@ class Analyse(commands.Cog):
                 for name, value, inline in fields:
                     embed.add_field(name=name, value=value, inline=inline)
 
-                try:
-                    await ctx.channel.send(embed=embed)
-                except discord.HTTPException as e:
-                    self.logger.error(f"FAILED TO SEND EMBED: {e}")
+                counts = {
+                    "Truths": truth,
+                    "Truth Nukes": truke + truth_nuke,
+                    "Falses": false,
+                }
+                await self._send_with_chart(
+                    ctx.channel, embed, counts, TRUTH_CHART_COLOURS
+                )
 
             misc_cog = self.bot.get_cog("Misc")
             if misc_cog:
