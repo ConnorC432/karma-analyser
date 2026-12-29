@@ -43,6 +43,23 @@ SongInfo: TypeAlias = dict[str, Any]
 QueuedSong: TypeAlias = dict[str, Any]
 
 
+def create_song_embed(
+    heading: str, ctx: commands.Context, song_info: SongInfo
+) -> discord.Embed:
+    embed = discord.Embed(
+        title=f"{heading}: {song_info.get('title', 'Unknown Title')}",
+        url=song_info.get("webpage_url", "Unknown URL"),
+        description=f"By **{song_info.get('uploader', 'Unknown User')}**",
+        colour=utils.REDDIT_RED,
+    )
+
+    if song_info.get("thumbnail"):
+        embed.set_thumbnail(url=song_info["thumbnail"])
+
+    embed.set_footer(text=f"Requested by {ctx.author.display_name}")
+    return embed
+
+
 class MusicControls(discord.ui.View):
     """
     Music controls displayed underneath the currently playing song embed.
@@ -135,6 +152,51 @@ class MusicControls(discord.ui.View):
         await self._defer_interaction(interaction, "stop")
 
 
+class QueuedSongControls(discord.ui.View):
+    """
+    Lets the requester remove their song from the queue before it plays.
+    """
+
+    def __init__(self, player: "MusicPlayer", song: QueuedSong) -> None:
+        super().__init__(timeout=None)
+        self.player = player
+        self.song = song
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.song["ctx"].author.id:
+            await interaction.response.send_message(
+                "ONLY THE REQUESTER CAN REMOVE THIS SONG",
+                ephemeral=True,
+            )
+            return False
+
+        return True
+
+    @discord.ui.button(label="✖ REMOVE", style=discord.ButtonStyle.danger)
+    async def remove(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ) -> None:
+        removed = self.player.remove_from_queue(self.song)
+        self.stop()
+
+        if removed:
+            await interaction.response.edit_message(
+                embed=create_song_embed(
+                    "REMOVED FROM QUEUE", self.song["ctx"], self.song["info"]
+                ),
+                view=None,
+            )
+            return
+
+        # Already playing, played or cleared, so the button is no longer useful
+        await interaction.response.edit_message(view=None)
+        await interaction.followup.send(
+            "THIS SONG IS NO LONGER IN THE QUEUE", ephemeral=True
+        )
+
+
 class MusicPlayer:
     """
     Server-specific music player with an independent voice client and song queue.
@@ -155,6 +217,17 @@ class MusicPlayer:
     def clear_queue(self) -> None:
         self.queue = asyncio.Queue()
 
+    def remove_from_queue(self, song: QueuedSong) -> bool:
+        """
+        Remove a song that has not started yet. Returns False if it is not queued.
+        """
+        try:
+            self.queue._queue.remove(song)
+        except ValueError:
+            return False
+
+        return True
+
     @staticmethod
     def _create_now_playing_embed(
         ctx: commands.Context, song_info: SongInfo
@@ -162,20 +235,10 @@ class MusicPlayer:
         duration = song_info.get("duration", 0)
         minutes, seconds = divmod(duration, 60)
 
-        embed = discord.Embed(
-            title=f"NOW PLAYING: {song_info.get('title', 'Unknown Title')}",
-            url=song_info.get("webpage_url", "Unknown URL"),
-            description=f"By **{song_info.get('uploader', 'Unknown User')}**",
-            colour=utils.REDDIT_RED,
-        )
-
+        embed = create_song_embed("NOW PLAYING", ctx, song_info)
         embed.add_field(name="Duration", value=f"{minutes}:{seconds:02d}")
         embed.add_field(name="Views", value=f"{song_info.get('view_count', 0):,}")
 
-        if song_info.get("thumbnail"):
-            embed.set_thumbnail(url=song_info["thumbnail"])
-
-        embed.set_footer(text=f"Requested by {ctx.author.display_name}")
         return embed
 
     async def _player_loop(self) -> None:
@@ -458,9 +521,13 @@ class Play(commands.Cog):
                 return
 
             player = self._get_music_player(ctx.guild)
-            await player.queue.put({"ctx": ctx, "info": song_info})
+            song: QueuedSong = {"ctx": ctx, "info": song_info}
+            await player.queue.put(song)
 
-            await ctx.reply(f"QUEUED: [{song_info['title']}]")
+            await ctx.reply(
+                embed=create_song_embed("QUEUED", ctx, song_info),
+                view=QueuedSongControls(player, song),
+            )
         except discord.HTTPException:
             self.logger.exception(
                 "Failed to reply in play command for %s", ctx.author.name
